@@ -1,28 +1,12 @@
-"""Build geosite.dat from upstream v2fly category files plus local lists.
-
-Emits exactly three categories: RU-DIRECT, BULK-CDN, OVERRIDE-PROXY.
-Upstream category names never appear in the routing profile, so an upstream
-rename changes only sources/ru-direct.categories.
-"""
-import pathlib
-import sys
+"""Translate the shared domain lists into sing-box headless rules."""
+from pathlib import Path
 import urllib.request
 
-from artefact import check_size
-from protobuf import encode_geosite_list, PLAIN, REGEX, ROOT, FULL
-
 V2FLY_DATA = "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/"
-RUNETFREEDOM = ("https://raw.githubusercontent.com/runetfreedom/"
-                "russia-domains-list/main/")
-
-ROOT_DIR = pathlib.Path(__file__).resolve().parents[1]
-SOURCES = ROOT_DIR / "sources"
-DIST = ROOT_DIR / "dist"
-
-PREFIXES = (("domain:", ROOT), ("full:", FULL), ("regexp:", REGEX), ("keyword:", PLAIN))
-
-# RFC 2606 reserves .invalid, so this can never match a real lookup.
-SENTINEL = (ROOT, "none.invalid")
+RUNETFREEDOM = "https://raw.githubusercontent.com/runetfreedom/russia-domains-list/main/"
+SOURCES = Path(__file__).resolve().parents[1] / "sources"
+PREFIXES = (("domain:", "domain_suffix"), ("full:", "domain"),
+            ("regexp:", "domain_regex"), ("keyword:", "domain_keyword"))
 
 
 def parse_list(text, fetch, seen=None):
@@ -49,33 +33,24 @@ def parse_list(text, fetch, seen=None):
                 out.append((dtype, line[len(prefix):]))
                 break
         else:
-            out.append((ROOT, line))
+            out.append(("domain_suffix", line))
     return out
 
 
-def _dedupe(pairs):
-    seen, out = set(), []
-    for pair in pairs:
-        if pair not in seen:
-            seen.add(pair)
-            out.append(pair)
-    return out
-
-
-def _optional(pairs):
-    """Return `pairs`, or a sentinel if it is empty.
-
-    BULK-CDN holds nothing until verification finishes, and OVERRIDE-PROXY is
-    empty whenever nothing needs repairing — but the routing profile names both
-    categories. A category missing from geosite.dat makes Xray reject the rule
-    that references it, so emit an unresolvable domain instead: the category
-    exists and matches nothing.
-    """
-    return _dedupe(pairs) or [SENTINEL]
+def domain_rule(pairs):
+    # Never emit an empty rule: it could match everything, including for
+    # an intentionally empty proxy override list.
+    if not pairs:
+        return {"domain_suffix": ["none.invalid"]}
+    rule = {}
+    for key, value in dict.fromkeys(pairs):
+        if not value:
+            raise ValueError("empty domain matcher: " + key)
+        rule.setdefault(key, []).append(value)
+    return rule
 
 
 def build(fetch, local):
-    """Return geosite.dat bytes. `fetch(name)` returns an upstream list body."""
     seen = set()
     upstream = []
     for line in local["ru-direct.categories"].splitlines():
@@ -93,11 +68,11 @@ def build(fetch, local):
 
     ru_direct = upstream + parse_list(local["ru-direct.extra"], fetch)
 
-    return encode_geosite_list([
-        ("RU-DIRECT", _dedupe(ru_direct)),
-        ("BULK-CDN", _optional(parse_list(local["bulk-cdn"], fetch))),
-        ("OVERRIDE-PROXY", _optional(parse_list(local["override-proxy"], fetch))),
-    ])
+    return {
+        "ru-direct": domain_rule(ru_direct),
+        "bulk-cdn": domain_rule(parse_list(local["bulk-cdn"], fetch)),
+        "override-proxy": domain_rule(parse_list(local["override-proxy"], fetch)),
+    }
 
 
 def _fetch(name):
@@ -106,16 +81,8 @@ def _fetch(name):
         return response.read().decode("utf-8")
 
 
-def main():
+def load_domains():
     local = {n: (SOURCES / n).read_text(encoding="utf-8")
              for n in ("ru-direct.categories", "ru-direct.extra",
                        "bulk-cdn", "override-proxy")}
-    blob = build(_fetch, local)
-    check_size(blob, "geosite.dat", floor=10_000)
-    DIST.mkdir(exist_ok=True)
-    (DIST / "geosite.dat").write_bytes(blob)
-    print("geosite.dat: %d bytes" % len(blob))
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+    return build(_fetch, local)

@@ -5,11 +5,7 @@
 # Listed below: vendor-operated CDNs that serve Russia normally. Not yet verified
 # by a real transfer, so a failure here shows up as a download that stalls after
 # roughly 16 KB rather than as an error. The fix is to move the hostname into
-# sources/override-proxy, rebuild, and it returns to the cascade.
-#
-# See docs/superpowers/specs/2026-08-09-bulk-cdn-hosts.md for the candidates
-# deliberately held back — the Akamai-fronted ones, whose address space is itself
-# partly restricted in Russia.
+# sources/override-proxy, rebuild, and it returns to the proxy.
 
 # Steam. Also wins back the ISP-local Steam caches, which the tunnel hides:
 # through the proxy these downloads come from Finland instead.

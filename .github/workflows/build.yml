@@ -8,6 +8,7 @@ on:
     paths:
       - "sources/**"
       - "tools/**"
+      - "tests/**"
       - ".github/workflows/build.yml"
 
 permissions:
@@ -28,27 +29,23 @@ jobs:
           python -m pip install --quiet pytest
           python -m pytest tests/ -v
 
-      - name: Build geosite.dat
-        run: python3 tools/build_geosite.py
-
-      - name: Build geoip.dat
-        run: python3 tools/build_geoip.py
-
-      - name: Write SHA-256 sidecars
+      - name: Compile sing-box rule-sets
         run: |
-          cd dist
-          sha256sum geosite.dat | cut -d' ' -f1 > geosite.dat.sha256
-          sha256sum geoip.dat   | cut -d' ' -f1 > geoip.dat.sha256
-          cat geosite.dat.sha256 geoip.dat.sha256
+          name=sing-box-1.14.12-linux-amd64
+          archive="$RUNNER_TEMP/$name.tar.gz"
+          curl -fsSL --retry 3 "https://github.com/SagerNet/sing-box/releases/download/v1.14.12/$name.tar.gz" -o "$archive"
+          echo "46c37c49897680f296d2af2b142ddc02fce6f9db139ffbf51b61389f6c22be2a  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" "$name/sing-box"
+          python3 tools/build_srs.py --sing-box "$RUNNER_TEMP/$name/sing-box"
 
       - name: Commit if changed
         run: |
           git config user.name  "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add dist/
+          git add dist/sing-box/
           if git diff --cached --quiet; then
             echo "no change"
           else
-            git commit -m "chore: rebuild geo files"
+            git commit -m "chore: rebuild sing-box rule sets"
             git push
           fi

@@ -1,63 +1,67 @@
-# Routing rules
+# RU-direct rule-sets for sing-box
 
-Geo files and the INCY routing profile for the RU-direct split: Russian destinations and
-bulk-download CDNs are routed directly from the client, everything else keeps using the cascade.
+Shared **match lists**, not a VPN profile. Clients decide which apps use these
+rules. For a split policy, evaluate `override-proxy` **before** direct rules;
+proxy anything unmatched. Proxy-only apps should skip the direct rules entirely.
 
-- `sources/` — hand-maintained lists. Edit these.
-- `dist/` — published artefacts. Generated; never edit by hand.
-- `tools/` — build scripts. Python standard library only.
-- `profile/` — the routing profile template.
+| Binary | Matches | Suggested route |
+| --- | --- | --- |
+| `override-proxy.srs` | Forced proxy exceptions | Proxy |
+| `ru-direct.srs` | Selected Russian domains, `.ru` and `.su` | Direct |
+| `bulk-cdn.srs` | Binary download CDNs | Direct |
+| `ru.srs` | Russian IPv4 and IPv6 prefixes | Direct |
 
-Artefacts are served from
-`https://raw.githubusercontent.com/ramory-l/vpn_settings/main/dist/`, rebuilt daily by
-`.github/workflows/build.yml`.
+## Using the sets
 
-## Changing a routing decision
+Use the base URL
+`https://raw.githubusercontent.com/ramory-l/vpn_settings/main/dist/sing-box/`.
+Each file has a `.sha256` sidecar. Example `route.rule_set` entry:
 
-1. Edit `sources/bulk-cdn` or `sources/override-proxy`.
-2. Push. The workflow rebuilds `dist/` and its `.sha256` sidecars.
-3. Clients pick the change up on their next subscription refresh.
-
-No profile change and no user action are needed for list edits. Note that the refresh is not
-immediate — a correction propagates on the client's schedule, not on yours.
-
-**A list edit reaches two places.** Besides the INCY clients, a Keenetic router consumes the
-same `dist/geosite.dat` and `dist/geoip.dat` directly as Xray asset files, pulling them
-daily. Its rules mirror the profile — `override-proxy` before the direct lists, everything
-unmatched proxied — so a change here applies to every device behind that router as well.
-The router validates a fetched file with `xray -test` before installing it, so a renamed or
-dropped category fails closed there rather than taking the router offline; the clients would
-simply fall through to `GlobalProxy`.
-
-`sources/override-proxy` is the repair mechanism: a domain listed there is forced through the
-cascade even though a broader direct list matches it. This works because `RouteOrder` is
-`block-proxy-direct`, so proxy rules are evaluated before direct ones.
-
-## Changing the profile itself
-
-Adding a list, changing `RouteOrder` or adding DNS requires a new profile:
-
-```bash
-python3 tools/render_profile.py --base-url https://raw.githubusercontent.com/ramory-l/vpn_settings/main/dist
+```json
+{
+  "type": "remote",
+  "tag": "ru-direct",
+  "format": "binary",
+  "url": "https://raw.githubusercontent.com/ramory-l/vpn_settings/main/dist/sing-box/ru-direct.srs"
+}
 ```
 
-Paste the output into 3x-ui → Subscription settings → Incy tab → `Routing rules`, with
-`Enable routing` on and the Happ tab's `Routing rules` left empty. Populating both is a
-misconfiguration: INCY reads the header before the body, so the header wins silently and the
-Incy field looks broken.
+Configure a bootstrap HTTP client and caching in the consuming profile. A TUN
+client needs a domain source (e.g. HTTP/TLS sniffing) for domain rules. Private
+networks, DNS and app exclusions are **not** bundled with these sets.
 
-`LastUpdated` is stamped by the script. Never hand-edit the payload: INCY applies an update
-only when `LastUpdated` is greater than the stored value, so an un-stamped edit is a silent
-no-op.
+## Maintaining the lists
 
-## Build guarantees
+- Edit `sources/ru-direct.categories` and `sources/ru-direct.extra` for direct
+  domains. Categories come from v2fly/domain-list-community, except
+  `ru-available-only-inside` from runetfreedom/russia-domains-list.
+- Keep `sources/bulk-cdn` for download hosts, not service/account endpoints.
+  Put a problematic domain in `sources/override-proxy` to force the proxy.
+- Bare names and `domain:` are suffixes. `full:`, `regexp:` and `keyword:`
+  become exact, regular expression and substring matchers. Empty optional
+  lists use `none.invalid`, never an unrestricted rule.
+- IP prefixes come from [v2fly's RU text list](https://raw.githubusercontent.com/v2fly/geoip/release/text/ru.txt).
 
-- Each `.dat` stays under 1 MB. Xray parses referenced geo files into memory inside a
-  `NEPacketTunnelProvider` capped at 50 MB on iOS 15+, so oversized files break the tunnel
-  rather than merely slowing it.
-- The build exits non-zero if `RU-DIRECT` has no upstream entries. The check covers the
-  upstream portion specifically — `sources/ru-direct.extra` contributes the `.ru`/`.su`
-  suffixes unconditionally and would otherwise mask a total upstream failure.
-- `BULK-CDN` and `OVERRIDE-PROXY` are legitimately empty. They get a `none.invalid` sentinel
-  so the category exists for the profile to reference; the reserved TLD can never match a real
-  lookup.
+The [workflow](.github/workflows/build.yml) rebuilds the sets daily and on
+source changes, and commits only changed outputs. Clients pick up changes on
+their next rule-set refresh. `dist/sing-box/` is generated; do not edit it.
+
+## Local checks
+
+Use Python 3.11 and sing-box 1.14.12 (the workflow verifies the compiler's
+SHA-256). Tests need pytest; the build uses Python's standard library and
+the sing-box CLI. Run from the repository root:
+
+```sh
+python3 -m pytest -q
+python3 tools/build_srs.py  # or --sing-box /path/to/sing-box
+sing-box rule-set match -f binary dist/sing-box/ru-direct.srs example.ru
+sing-box rule-set match -f binary dist/sing-box/bulk-cdn.srs dl.google.com
+```
+
+## Legacy Keenetic files
+
+Keep `dist/geoip.dat`, `dist/geosite.dat` and their `.sha256` files at their
+existing URLs until Keenetic moves to sing-box. These are frozen snapshots,
+not rebuilt by the SRS workflow. Source edits and upstream changes update
+only `dist/sing-box/`. Remove the four legacy files after migration.

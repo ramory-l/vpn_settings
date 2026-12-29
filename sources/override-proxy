@@ -1,3 +1,2 @@
-# Domains forced through the cascade even when a broad direct list matches them.
-# This is the repair mechanism: add a domain here, rebuild, and every client
-# picks it up on the next subscription refresh.
+# Domains forced through the proxy even when a broad direct list matches them.
+# sing-box clients pick up changes on their next rule-set refresh.
