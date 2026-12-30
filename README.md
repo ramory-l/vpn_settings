@@ -58,10 +58,3 @@ python3 tools/build_srs.py  # or --sing-box /path/to/sing-box
 sing-box rule-set match -f binary dist/sing-box/ru-direct.srs example.ru
 sing-box rule-set match -f binary dist/sing-box/bulk-cdn.srs dl.google.com
 ```
-
-## Legacy Keenetic files
-
-Keep `dist/geoip.dat`, `dist/geosite.dat` and their `.sha256` files at their
-existing URLs until Keenetic moves to sing-box. These are frozen snapshots,
-not rebuilt by the SRS workflow. Source edits and upstream changes update
-only `dist/sing-box/`. Remove the four legacy files after migration.
